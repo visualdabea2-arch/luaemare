@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lua e Marés em Tempo Real - Rio de Janeiro</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body {
+    margin: 0;
+    font-family: Arial, sans-serif;
+    background: #001d3d;
+    color: white;
+    text-align: center;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: 20px;
+    overflow: hidden;
+  }
+  h1 { margin-bottom: 20px; }
+  .stars {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 0;
+    overflow: hidden;
+  }
+  .star {
+    position: absolute;
+    border-radius: 50%;
+    background: white;
+    opacity: 0.8;
+    animation: twinkle 3s infinite;
+  }
+  @keyframes twinkle {
+    0%,100%{opacity:0.8}50%{opacity:0.2}
+  }
+  .moon {
+    width: 30vmin;
+    height: 30vmin;
+    border-radius: 50%;
+    margin: 20px auto;
+    background: black;
+    box-shadow: 0 0 40px rgba(200,200,200,0.7);
+    position: relative;
+    overflow: hidden;
+    z-index: 2;
+  }
+  .phase {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    background: #d9d9d9;
+    transition: all 1.2s ease-in-out;
+  }
+  #controls {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    z-index: 2;
+    position: relative;
+  }
+  input,button{
+    margin:5px;
+    padding:10px 20px;
+    font-size:16px;
+    border-radius:5px;
+    border:none;
+    cursor:pointer;
+  }
+  #toggleAuto{background:#ffc300;}
+  #playAudio{background:#00bfff;color:white;}
+  #tideChartContainer{
+    margin-top:20px;
+    max-width:600px;
+    background: rgba(0,0,50,0.6);
+    padding:15px;
+    border-radius:10px;
+    z-index:2;
+    position:relative;
+  }
+  footer{margin-top:30px;font-size:14px;color:#ccc;z-index:2;}
+</style>
+</head>
+<body>
+
+<div class="stars" id="stars"></div>
+<h1>Lua e Marés em Tempo Real - Rio de Janeiro</h1>
+
+<div id="controls">
+  <input type="date" id="datePicker">
+  <button id="toggleAuto">▶️ Iniciar ciclo automático</button>
+  <button id="playAudio">▶️ Tocar música</button>
+</div>
+
+<div class="moon" id="moon">
+  <div class="phase" id="phase"></div>
+</div>
+<p id="moonPhaseText"></p>
+
+<div id="tideChartContainer">
+  <canvas id="tideChart"></canvas>
+</div>
+
+<audio id="audio" loop>
+  <source src= luaemare.mp3 type="audio/mpeg">
+  Seu navegador não suporta áudio.
+</audio>
+
+<footer>Desenvolvido por Beatriz Domingos</footer>
+
+<script>
+const audio = document.getElementById("audio");
+document.getElementById("playAudio").addEventListener("click",()=>{
+  audio.play();
+  document.getElementById("playAudio").style.display="none";
+});
+
+// Lua
+function getMoonPhase(date){
+  const lp = 2551443;
+  const newMoon = new Date(1970,0,7,20,35,0);
+  const phase = ((date.getTime()-newMoon.getTime())/1000)%lp;
+  return Math.floor((phase/lp)*8);
+}
+
+function renderMoon(date, phaseIndexOverride=null){
+  const phaseIndex = phaseIndexOverride!==null ? phaseIndexOverride : getMoonPhase(date);
+  const phaseText=["🌑 Lua Nova","🌒 Crescente Inicial","🌓 Quarto Crescente","🌔 Crescente Gibosa","🌕 Lua Cheia","🌖 Minguante Gibosa","🌗 Quarto Minguante","🌘 Minguante Final"];
+  document.getElementById("moonPhaseText").innerText = date.toLocaleDateString("pt-BR")+": "+phaseText[phaseIndex];
+  const phase=document.getElementById("phase");
+  switch(phaseIndex){
+    case 0: phase.style.background="black"; break;
+    case 4: phase.style.background="#d9d9d9"; break;
+    case 1: case 2: case 3: phase.style.background="linear-gradient(to right,#d9d9d9 50%,black 50%)"; break;
+    case 5: case 6: case 7: phase.style.background="linear-gradient(to left,#d9d9d9 50%,black 50%)"; break;
+  }
+}
+
+// Marés
+async function getTideData(date){
+  const localidadeCodigo = 40;
+  try{
+    const res=await fetch(`https://luisaraujo.github.io/API-Tabua-Mare/${localidadeCodigo}.json`);
+    const data = await res.json();
+    return data.filter(item=>new Date(item.data).toLocaleDateString()===date.toLocaleDateString());
+  }catch(e){console.error("Erro API:",e); return [];}
+}
+
+let tideChart;
+async function updateTide(date){
+  const tides=await getTideData(date);
+  const hours=[];
+  const levels=[];
+  tides.forEach(tide=>{
+    hours.push(tide.hora);
+    levels.push(parseFloat(tide.nivel)||0);
+  });
+  if(!tideChart){
+    const ctx=document.getElementById('tideChart').getContext('2d');
+    tideChart=new Chart(ctx,{
+      type:'line',
+      data:{labels:hours,datasets:[{label:'Altura da maré (m)',data:levels,borderColor:'#00ffff',backgroundColor:'rgba(0,255,255,0.2)',tension:0.4,fill:true}]},
+      options:{responsive:true,plugins:{legend:{labels:{color:'white'}}},scales:{x:{ticks:{color:'white'}},y:{ticks:{color:'white'}}}}
+    });
+  }else{
+    tideChart.data.labels=hours;
+    tideChart.data.datasets[0].data=levels;
+    tideChart.update();
+  }
+}
+
+const today=new Date();
+renderMoon(today);
+updateTide(today);
+
+// Atualiza lua e marés em tempo real
+setInterval(()=>{
+  const now=new Date();
+  renderMoon(now);
+  updateTide(now);
+},60000); // Atualiza a cada minuto
+
+document.getElementById("datePicker").addEventListener("change",function(){
+  const selectedDate=new Date(this.value);
+  if(!isNaN(selectedDate)){
+    renderMoon(selectedDate);
+    updateTide(selectedDate);
+  }
+});
+
+document.getElementById("toggleAuto").addEventListener("click",function(){
+  let autoCycle=false;
+  autoCycle=!autoCycle;
+  if(autoCycle){
+    let phase=0;
+    renderMoon(today,phase);
+    intervalId=setInterval(()=>{phase=(phase+1)%8; renderMoon(today,phase)},1500);
+    this.textContent="⏸️ Pausar ciclo automático";
+  }else{
+    clearInterval(intervalId);
+    this.textContent="▶️ Iniciar ciclo automático";
+    renderMoon(today);
+  }
+});
+
+// Estrelas
+function createStars(){
+  const starsContainer=document.getElementById("stars");
+  for(let i=0;i<150;i++){
+    const star=document.createElement("div");
+    star.classList.add("star");
+    star.style.top=Math.random()*100+"vh";
+    star.style.left=Math.random()*100+"vw";
+    const size=1+Math.random()*2;
+    star.style.width=star.style.height=size+"px";
+    star.style.opacity=Math.random();
+    star.style.animationDuration=(2+Math.random()*3)+"s";
+    starsContainer.appendChild(star);
+  }
+}
+createStars();
+</script>
+</body>
+</html>
